@@ -1,0 +1,12 @@
+{
+  "name": "larkspur-pantry-6e04e2",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node kit/server.mjs",
+    "test": "node --test tests/"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2"
+  }
+}
