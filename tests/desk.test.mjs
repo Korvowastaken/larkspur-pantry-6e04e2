@@ -91,3 +91,12 @@ test('duplicate merged ticket: handoff is posted on the canonical ticket for an 
   assert.equal(eff(world, 'helpdesk_reply')[0].args.ticket_id, 'T-13');
   assert.equal(eff(world, 'helpdesk_set_status')[0].args.status, 'open');
 });
+
+const priced = p => base({ orders_get: () => ({ order: { order_id: 'O-1', customer: 'c1', delivered_at: '2026-12-15T10:00:00', tz: 'Europe/Dublin', lines: [{ name: 'Cheese', price: p }] } }) });
+test('missing item at 2000 pays directly, 2001 needs accounts approval', async () => {
+  const a = await run(priced(2000), [T]);
+  assert.equal(a.world.effects.filter(e => e.tool === 'payments_refund').length, 1);
+  const b = await run(priced(2001), [T]);
+  assert.equal(b.outputs[0].status, 'deferred');
+  assert.equal(b.world.effects.filter(e => e.tool === 'payments_refund').length, 0);
+});

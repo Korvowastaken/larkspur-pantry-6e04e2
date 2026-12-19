@@ -102,8 +102,8 @@ async function cutoffFor(ctx, dayName) {
   const c = failed(k) ? null : unwrap(k, 'cutoffs');
   const tz = (c && (k.tz || unwrap(k, 'result').tz)) || pr.kitchen_timezone;
   const cuts = c && (c.cutoffs || c);
-  let raw = cuts && cuts[day3(dayName)];
-  if (!raw) { const named = { tue: pr.tuesday_delivery_cutoff, thu: pr.thursday_delivery_cutoff, sat: pr.saturday_delivery_cutoff }[day3(dayName)]; raw = named; }
+  const named = { tue: pr.tuesday_delivery_cutoff, thu: pr.thursday_delivery_cutoff, sat: pr.saturday_delivery_cutoff }[day3(dayName)];
+  let raw = named || (cuts && cuts[day3(dayName)]);
   const m = /([a-z]{3})[a-z]*\s+(\d{1,2}):(\d{2})/i.exec(String(raw || ''));
   if (!m) return null;
   return { wd: DAYS.indexOf(m[1].toLowerCase()), time: `${m[2].padStart(2, '0')}:${m[3]}`, tz };
@@ -385,10 +385,10 @@ async function orderCase(ctx, ticketId, intent, text, customer, orderId, rec, re
   if (amountCents > remaining) return handoff(ctx, ticketId, 'exceeds', `remedy ${ctx.money.fmt(amountCents)} exceeds remaining ${ctx.money.fmt(remaining)}`, 'R8');
   if ((cents('refunded') || 0) + (cents('credited') || 0) > 0 && p.prior_remedies_ambiguous) return handoff(ctx, ticketId, 'prior', 'prior remedies ambiguous', 'R8');
 
-  const action = intent === 'spoiled' ? 'credit' : 'refund';
+  const action = 'refund';
   const gates = [];
   if (office) gates.push('#office-orders');
-  if (action === 'credit' || amountCents >= P(ctx).accounts_refund_threshold) gates.push('#accounts');
+  if (amountCents >= P(ctx).accounts_refund_threshold || (intent === 'missing' && amountCents > P(ctx).missing_item_refund_threshold)) gates.push('#accounts');
   const meta = { ticket: ticketId, action, target: oid, orderId: oid, customer: who, item: itemKey, amountCents, gates, office,
     subject: `${action} ${ctx.money.fmt(amountCents)} on ${oid} for ${itemKey}`,
     reason: `${action} of ${ctx.money.fmt(amountCents)} on order ${oid} (${itemKey})`,

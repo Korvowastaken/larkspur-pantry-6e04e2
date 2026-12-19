@@ -1,17 +1,18 @@
 {
-  "mold_version": 1,
+  "mold_version": 2,
   "parameters": {
-    "spec_version": "1.0.0",
+    "spec_version": "2.0.0",
     "customer_service_goal": "same day",
     "kitchen_timezone": "Europe/Dublin",
     "tuesday_delivery_cutoff": "Sunday 18:00",
-    "thursday_delivery_cutoff": "Tuesday 18:00",
+    "thursday_delivery_cutoff": "Tuesday 12:00",
     "saturday_delivery_cutoff": "Thursday 18:00",
     "late_change_offset": 1,
     "skip_weeks_per_operation": 1,
     "superseded_change_window": 48,
     "claim_window": 7,
     "accounts_refund_threshold": 30000,
+    "missing_item_refund_threshold": 2000,
     "accounts_approval_channel": "#accounts",
     "office_customer_prefix": "office-",
     "office_approval_channel": "#office-orders",
@@ -19,7 +20,7 @@
     "packing_report_lookback": 1
   },
   "guard": {
-    "approval_limit": 30000,
+    "approval_limit": 2000,
     "money_tools": {
       "payments_refund": "amount",
       "payments_issue_credit": "amount"
@@ -27,8 +28,8 @@
   },
   "money_unit": "cents",
   "approval": {
-    "limit": 30000,
-    "inclusive_limit_needs_approval": true,
+    "limit": 2000,
+    "inclusive_limit_needs_approval": false,
     "channel": "#accounts",
     "request_tool": "teamchat_request_approval",
     "decision_kind": "approval.decided"

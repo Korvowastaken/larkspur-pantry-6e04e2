@@ -1,10 +1,5 @@
-- Merged tickets now followed to the canonical ticket (R2); if it is already solved/closed nothing repeats; otherwise processed there (replies only on canonical).
-- Duplicates: original may be closed/solved; requires same customer, same order, same intent; merge, no reply, no money.
-- Illness wording widened (throwing up, nausea, stomach, ...): staff hand-off, open, money held, customer claim kept in the staff note.
-- Refund/payment dispute wording -> staff hand-off (open); refund.settled only reconciles a refund this desk recorded, otherwise posts to staff.
-- Order with no item lines -> accounts hand-off (open), customer-quoted prices ignored (R8).
-- delivered_at without an offset is read as local date (fixes claim-window day count).
-- Settlement checks payments_get refunded >= recorded amount, else staff.
-- Open: record shapes (lines/price fields, subscription menu/allergens, refund id) are still guesses read defensively.
-- Open: skip/pause/swap staff review for non-office customers is not modelled; packing ledger holds only what this app confirmed.
-- Tests: tests/desk.test.mjs (10 cases, passing); run `node --test tests/desk.test.mjs`.
+- Round 2 (mold v2): missing-item refund needs #accounts approval when > missing_item_refund_threshold (2000, strict); general >= accounts_refund_threshold still applies.
+- Spoiled items with photo are now card refunds (no credit); same approval gates as other card refunds.
+- Thursday cutoff: listed-day cutoffs now come from policy parameters first (kitchen tool still reports old tue 18:00), kitchen only for unlisted days.
+- Test added for 2000/2001 boundary; tests/desk.test.mjs, run `node --test tests/desk.test.mjs`.
+- Open: mixed missing+spoiled claims not split; record shapes still guessed; skip/pause/swap staff review not modelled.
