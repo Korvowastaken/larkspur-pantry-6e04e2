@@ -1,0 +1,17 @@
+{
+ "policy_list": [{"args": {}, "result": {"pages": [{"id": "allergens", "title": "Allergens", "updated": "2026-02-01"}, {"id": "changes", "title": "Changing your box", "updated": "2025-09-14"}]}}],
+ "policy_read": [
+  {"args": {"page_id": "allergens"}, "result": {"page": {"title": "Allergens", "updated": "2026-02-01", "text": "Tell us your allergens in your account; we never pack a meal containing one of them."}}},
+  {"args": {"page_id": "changes"}, "result": {"page": {"title": "Changing your box", "updated": "2025-09-14", "text": "You can skip, pause or change your box up to 48 hours before your delivery day. Missing or damaged items are refunded to your card; contact us within 7 days."}}}
+ ],
+ "kitchen_get_cutoffs": [{"args": {}, "result": {"cutoffs": {"tue": "sun 18:00", "thu": "tue 18:00", "sat": "thu 18:00"}, "tz": "Europe/Dublin"}}],
+ "kitchen_file_packing_report": [{"args": {"week": "2026-W10", "summary": "probe", "idempotency_key": "probe-4"}, "result": {"ok": true, "week": "2026-W10"}}],
+ "helpdesk_search": [{"args": {"query": "c1"}, "result": {"ticket_ids": []}}],
+ "orders_search": [{"args": {"customer": "c1"}, "result": {"order_ids": []}}],
+ "teamchat_post": [{"args": {"channel": "accounts", "text": "probe", "idempotency_key": "probe-c-accounts"}, "result": {"channel": "accounts", "ok": true, "post_no": 1}}],
+ "teamchat_request_approval": [
+  {"args": {"channel": "accounts", "subject": "O-probe", "amount": 30000, "reason": "probe", "idempotency_key": "probe-ap1"}, "result": {"approval_id": "ap_1", "ok": true, "status": "pending"}},
+  {"args": {"channel": "office-orders", "subject": "T-probe", "amount": 0, "reason": "probe", "idempotency_key": "probe-ap2"}, "result": {"approval_id": "ap_2", "ok": true, "status": "pending"}}
+ ],
+ "teamchat_get_approval": [{"args": {"approval_id": "ap_1"}, "result": {"approval": {"amount": 30000, "minute": 0, "reason": "probe", "status": "pending", "channel": "accounts", "subject": "O-probe"}}}]
+}

@@ -1,0 +1,8 @@
+- Wrote app/logic.mjs: ticket.created, approval.decided, refund.settled, schedule.packing_report; unknown kinds rejected.
+- Tickets: duplicate merge (R2), safety/allergy/legal -> staff, claim window day 7 inclusive (R6), missing item refund, spoiled credit (photo + accounts review), damage -> staff.
+- Subscription skip/pause/swap run directly after cutoff check (Europe/Dublin, shifted +1 week); cancel always goes to staff; office- customers need #office-orders approval first.
+- Approvals chain gates (office then accounts); decision is confirmed with teamchat_get_approval; duplicates ignored.
+- Staff notes go to the `accounts` channel via teamchat_post (no helpdesk note tool exists).
+- Open: record shapes (order lines/price fields, subscription menu/allergens, refund id) are guesses and read defensively.
+- Open: skip/pause/swap "staff review" is not modelled for non-office customers; packing report ledger is only what this app confirmed.
+- Tests: tests/desk.test.mjs (5 cases, passing).
