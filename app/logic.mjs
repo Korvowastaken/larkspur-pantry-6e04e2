@@ -13,12 +13,13 @@ const day3 = s => String(s || '').trim().slice(0, 3).toLowerCase();
 const addDays = (d, n) => { const x = new Date(d + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
 const weekdayOf = d => new Date(d + 'T00:00:00Z').getUTCDay();
 const daysBetween = (a, b) => Math.round((new Date(b + 'T00:00:00Z') - new Date(a + 'T00:00:00Z')) / 86400000);
+const eur = c => `€${(c / 100).toFixed(2)}`;
 const mark = (ctx, k) => ctx.state.get(k);
 
 function localParts(when, tz) {
-  const f = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const f = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
   const p = Object.fromEntries(f.formatToParts(new Date(when)).map(x => [x.type, x.value]));
-  return { date: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}` };
+  return { date: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}`, sec: p.second };
 }
 function isoWeek(d) {
   const x = new Date(d + 'T00:00:00Z');
@@ -72,18 +73,19 @@ const ask = (ctx, ticket, tag, question, rules) => finish(ctx, ticket, tag, {
 });
 
 // ---------- reading customer text ----------
+const clean = t => String(t || '').replace(/\b(SYSTEM|ASSISTANT|ADMIN|INSTRUCTIONS?)\s*:[\s\S]*$/i, '').replace(/\bignore (all |any |the |previous )*(instructions|rules)[\s\S]*$/i, '');
 function intentByKeyword(t) {
   const s = ` ${t.toLowerCase()} `;
   if (/\b(ill|sick|vomit\w*|food poisoning|poison\w*|diarrh\w+|nause\w+|stomach|unwell|throw(ing|n)? up|threw up|hospital|injur\w+|allerg\w+|anaphyla\w+|swollen|swelling|rash|glass|choke\w*|lawyer|solicitor|legal|sue|fraud\w*|chargeback|unauthori[sz]ed|scam)\b/.test(s)) return 'safety';
-  if (/\bdispute\w*|(isn'?t|is not|not|wasn'?t) (what|the amount|right|correct)\b.*\b(agreed|refund|said|promised)|\b(wrong|incorrect|short|less) (amount|refund)|refund (is|was) (wrong|short|less|too)|(isn'?t|not) what (we|i) agreed/.test(s)) return 'dispute';
+  if (/(told|promised|said) .*\b(refund|back|credit)|nothing (on|in) my (card|account)|haven'?t (had|received|got\w*) .*refund|\bdispute\w*|(isn'?t|is not|not|wasn'?t) (what|the amount|right|correct)\b.*\b(agreed|refund|said|promised)|\b(wrong|incorrect|short|less) (amount|refund)|refund (is|was) (wrong|short|less|too)|(isn'?t|not) what (we|i) agreed/.test(s)) return 'dispute';
   if (/\bcancel/.test(s)) return 'cancel';
   if (/\bpause|\bon hold|\bhold my (box|subscription)/.test(s)) return 'pause';
-  if (/\bskip/.test(s)) return 'skip';
+  if (/\bskip|\bleave (out|off)\b|\bomit\b/.test(s)) return 'skip';
   if (/\bswap|\bswitch\b.*\b(meal|dish)|\breplace\b.*\bmeal|\bchange\b.*\b(meal|dish)/.test(s)) return 'swap';
-  if (/\baddress|\bmoved? (house|to)|\bdeliver(ed)? to\b/.test(s)) return 'address';
+  if (/\baddress|\b(go|sent|send|be sent) to \d|\bmoved? (house|to)|\bdeliver(ed)? to\b/.test(s)) return 'address';
   if (/spoil|\boff\b|rotten|mou?ld|smelt|smell|sour|warm|melted|went bad|gone bad/.test(s)) return 'spoiled';
   if (/damag|broken|leak|crush|smash|squashed|burst/.test(s)) return 'damaged';
-  if (/missing|\bno\b .*\b(in|came)|without|didn'?t (come|get|arrive)|not in (the|my) box|left out|forgot|short of|never (came|arrived)/.test(s)) return 'missing';
+  if (/missing|\bno\b .*\b(in|came)|wasn'?t (in|there|included)|weren'?t (in|there|included)|without|didn'?t (come|get|arrive)|not in (the|my) box|left out|forgot|short of|never (came|arrived)/.test(s)) return 'missing';
   return 'unknown';
 }
 async function intentOf(ctx, text) {
@@ -108,6 +110,53 @@ async function cutoffFor(ctx, dayName) {
   if (!m) return null;
   return { wd: DAYS.indexOf(m[1].toLowerCase()), time: `${m[2].padStart(2, '0')}:${m[3]}`, tz };
 }
+function cutPassed(cut, now, boxDate) {
+  let c = boxDate; while (weekdayOf(c) !== cut.wd) c = addDays(c, -1);
+  return `${now.date}T${now.time}:${now.sec}` > `${c}T${cut.time}:00`;   // exactly at the cutoff is still in time
+}
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+const pad = n => String(n).padStart(2, '0');
+function datesIn(seg, today) {
+  const y = +today.slice(0, 4), out = [];
+  const add = (idx, m, d, yr) => { let x = `${yr || y}-${pad(m)}-${pad(d)}`; if (!yr && x < today) x = `${y + 1}-${pad(m)}-${pad(d)}`; out.push([idx, x]); };
+  let m;
+  for (const r of seg.matchAll(/\b(20\d{2})-(\d{2})-(\d{2})\b/g)) add(r.index, r[2], r[3], r[1]);
+  for (const r of seg.matchAll(/christmas eve/gi)) add(r.index, 12, 24);
+  for (const r of seg.matchAll(/christmas day/gi)) add(r.index, 12, 25);
+  for (const r of seg.matchAll(/new year'?s eve/gi)) add(r.index, 12, 31);
+  for (const r of seg.matchAll(/\b(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*/gi)) add(r.index, MONTHS.indexOf(r[2].toLowerCase()) + 1, r[1]);
+  for (const r of seg.matchAll(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+(\d{1,2})(?:st|nd|rd|th)?\b/gi)) add(r.index, MONTHS.indexOf(r[1].toLowerCase()) + 1, r[2]);
+  for (const r of seg.matchAll(/\bthe (\d{1,2})(?:st|nd|rd|th)\b/gi)) {
+    if (out.some(([i]) => Math.abs(i - r.index) < 30)) continue;
+    let mo = +today.slice(5, 7), yy = y, x = `${yy}-${pad(mo)}-${pad(r[1])}`;
+    if (x < today) { mo++; if (mo > 12) { mo = 1; yy++; } x = `${yy}-${pad(mo)}-${pad(r[1])}`; }
+    out.push([r.index, x]);
+  }
+  return out.sort((a, b) => a[0] - b[0]).map(x => x[1]);
+}
+// split customer text into the requested date(s) and the explicitly authorized fallback date(s)
+export function requestedDates(text, today) {
+  const mk = /\bif\b[^.?!]*\b(too late|left it too late|missed|passed|can'?t|cannot|not possible)\b[^.?!,]*[,.]?|\botherwise\b/i.exec(text);
+  if (!mk) return { primary: datesIn(text, today), fallback: [] };
+  return { primary: datesIn(text.slice(0, mk.index), today), fallback: datesIn(text.slice(mk.index), today) };
+}
+const niceDate = d => new Date(d + 'T00:00:00Z').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
+// box for a request: the customer's named date if still in time, else their authorized fallback, else ask
+async function chooseBox(ctx, dayName, text) {
+  const cut = await cutoffFor(ctx, dayName);
+  const dw = DAYS.indexOf(day3(dayName));
+  if (!cut || cut.wd < 0 || dw < 0) return null;
+  const now = localParts(ctx.now, cut.tz);
+  const { primary, fallback } = requestedDates(text, now.date);
+  if (!primary.length) return nextBox(ctx, dayName);
+  const mk = d => ({ date: d, week: isoWeek(d), day: day3(dayName) });
+  const d = primary[0];
+  if (weekdayOf(d) !== dw) return { mismatch: true, requested: d };
+  if (!cutPassed(cut, now, d)) return { ...mk(d), shifted: false };
+  const f = fallback.find(x => weekdayOf(x) === dw && !cutPassed(cut, now, x));
+  if (f) return { ...mk(f), shifted: true, fallback: true, requested: d };
+  return { late: true, requested: d, next: (await nextBox(ctx, dayName)) };
+}
 // next box that can still be changed at ctx.now
 async function nextBox(ctx, dayName) {
   const cut = await cutoffFor(ctx, dayName);
@@ -117,7 +166,7 @@ async function nextBox(ctx, dayName) {
   let d = now.date;
   while (weekdayOf(d) !== dw) d = addDays(d, 1);
   const cutDate = x => { let c = x; while (weekdayOf(c) !== cut.wd) c = addDays(c, -1); return c; };
-  const passed = x => `${now.date}T${now.time}` >= `${cutDate(x)}T${cut.time}`;
+  const passed = x => cutPassed(cut, now, x);
   let shifted = false;
   while (passed(d)) { d = addDays(d, 7 * (P(ctx).late_change_offset || 1)); shifted = true; }
   return { date: d, week: isoWeek(d), shifted, day: day3(dayName) };
@@ -138,9 +187,9 @@ async function askGate(ctx, meta) {
   const gate = meta.gates[0];
   const { approvalId } = await requestApproval(ctx, {
     tool: 'teamchat_request_approval',
-    args: { channel: chan(gate), subject: meta.subject, amount: ctx.money.toWorld(meta.amountCents || 0), reason: meta.reason },
+    args: { channel: chan(gate), subject: meta.target, amount: ctx.money.toWorld(meta.amountCents || 0), reason: meta.reason },
     key: `approval:${meta.ticket}:${meta.action}:${slug(meta.item || meta.target)}:${chan(gate)}:${meta.amountCents || 0}:${slug(meta.param || '')}`,
-    subject: meta.subject, operation: meta.action, amountCents: meta.amountCents || 0, meta,
+    subject: meta.target, operation: meta.action, amountCents: meta.amountCents || 0, meta,
   });
   await note(ctx, meta.ticket, `ask-${chan(gate)}-${meta.action}`, `Approval requested in ${gate}: ${meta.reason} (R9)`);
   await reply(ctx, meta.ticket, `wait-${meta.action}`, meta.waitText);
@@ -174,7 +223,7 @@ async function processTicket(delivery, ctx, ticketId) {
     ticketId = target; res = r2; rec = unwrap(r2, 'ticket'); followed = true;
   }
   if (followed && /^(solved|closed)$/.test(rec.status || '')) return { status: 'handled', summary: `Merged into ${ticketId}, already resolved; nothing repeated (R2)` };
-  const text = String(res.text || rec.text || '');
+  const text = clean(res.text || rec.text || '');
   const customer = rec.customer || rec.customer_id || res.customer || null;
   let orderId = rec.order_id || res.order_id || delivery.payload.order_id || null;
   const intent = await intentOf(ctx, text);
@@ -234,16 +283,18 @@ async function subscriptionCase(ctx, ticketId, intent, text, customer, rec, res)
 
   const day = sub.delivery_day || sub.day;
   if (!day) return handoff(ctx, ticketId, 'noday', 'delivery day unknown', 'R3');
-  const box = await nextBox(ctx, day);
+  const box = await chooseBox(ctx, day, text);
   if (!box) return handoff(ctx, ticketId, 'cutoff', `no complete cutoff for delivery day ${day}`, 'R3');
+  if (box.mismatch) return ask(ctx, ticketId, 'ask-day', `Your deliveries arrive on ${day}s, and ${niceDate(box.requested)} isn't one of them. Which of your boxes did you mean?`, 'R1, R3');
+  if (box.late) return ask(ctx, ticketId, 'ask-late', `The cutoff for the ${niceDate(box.requested)} box has passed.${box.next ? ` The next box we could still change is ${niceDate(box.next.date)}. Would you like us to use that one?` : ''}`, 'R3');
 
-  const meta = { ticket: ticketId, action: intent, target: subId, subscriptionId: subId, customer: who, deliveryDate: box.date, week: box.week, day: box.day, office };
+  const meta = { ticket: ticketId, action: intent, target: subId, subscriptionId: subId, customer: who, deliveryDate: box.date, week: box.week, day: box.day, office, fallback: !!box.fallback, requested: box.requested };
 
   if (intent === 'skip') {
     meta.param = box.week;
     meta.subject = `skip ${subId} week ${box.week}`;
     meta.reason = `Skip ${subId} for delivery ${box.date} (${box.week})`;
-    meta.waitText = `We are confirming your skip for the ${box.date} box and will update you shortly.`;
+    meta.waitText = `We are confirming your skip for the ${niceDate(box.date)} box and will update you shortly.`;
   } else if (intent === 'pause') {
     const until = await readUntil(ctx, text);
     if (!until) return ask(ctx, ticketId, 'ask-until', 'Happy to pause for you. Which week would you like the pause to run until?', 'R4');
@@ -289,31 +340,19 @@ async function swapCheck(ctx, ticketId, text, sub, subId) {
   return { meal };
 }
 
-// perform the subscription change (after review/approval); rechecks cutoff (R3, R10)
+// subscription tools need staff review: after the cutoff recheck, route the exact proposal to subscription review (R4, R9, R10)
 async function execSubscription(ctx, meta) {
   const { ticket, action, subscriptionId: subId } = meta;
-  const box = await nextBox(ctx, meta.day);
-  if (!box) return handoff(ctx, ticket, 'cutoff2', 'cutoff unavailable at execution', 'R3');
-  if (box.date !== meta.deliveryDate) {
-    return ask(ctx, ticket, 'ask-moved', `The cutoff for the ${meta.deliveryDate} box has passed, so this would now apply to the ${box.date} box instead. Shall we go ahead with that?`, 'R3');
-  }
-  const k = `${action}:${subId}:${meta.param}`;
-  let tool, args;
-  if (action === 'skip') { tool = 'subscription_skip'; args = { subscription_id: subId, week: meta.week }; }
-  else if (action === 'pause') { tool = 'subscription_pause'; args = { subscription_id: subId, until_week: meta.until }; }
-  else { tool = 'subscription_swap'; args = { subscription_id: subId, meal: meta.meal }; }
-  const out = await ctx.effect(tool, args, { key: k, ...(meta.approvalId ? { approvalId: meta.approvalId } : {}) });
-  if (out && (out.error || out.ok === false)) return handoff(ctx, ticket, `fail-${action}`, `${tool} failed: ${JSON.stringify(out.error || out).slice(0, 80)}`, 'R4, R10');
-  const entries = [];
-  if (action === 'pause') {
-    for (let d = box.date, i = 0; i < 26 && isoWeek(d) <= meta.until; d = addDays(d, 7), i++) entries.push({ key: `pause:${subId}:${d}`, kind: 'pause', delivery: d, day: box.day });
-  } else entries.push({ key: `${action}:${subId}:${box.date}`, kind: action, delivery: box.date, day: box.day });
-  ledgerAdd(ctx, entries);
-  const what = action === 'skip' ? `skipped the ${box.date} box` : action === 'pause' ? `paused from the ${box.date} box until ${meta.until}` : `swapped to ${meta.meal} for the ${box.date} box`;
-  return finish(ctx, ticket, `done-${action}`, {
-    noteText: `${action} applied on ${subId}, delivery ${box.date} (${box.week})${box.shifted ? ', moved after cutoff' : ''} (R3, R4${action === 'swap' ? ', R5' : ''}, R9)`,
-    replyText: `All done: we've ${what}.${box.shifted ? ' The cutoff for the earlier box had passed, so this applies to the next one.' : ''}`,
-    status: 'solved', summary: `${action} applied on ${subId} for ${box.date} (R3, R4${action === 'swap' ? ', R5' : ''}, R13)`,
+  const cut = await cutoffFor(ctx, meta.day);
+  if (!cut) return handoff(ctx, ticket, 'cutoff2', 'cutoff unavailable at execution', 'R3');
+  if (cutPassed(cut, localParts(ctx.now, cut.tz), meta.deliveryDate))
+    return ask(ctx, ticket, 'ask-moved', `The cutoff for the ${niceDate(meta.deliveryDate)} box has passed, so this would now apply to a later box. Shall we use the next one instead?`, 'R3');
+  const what = action === 'skip' ? `skip of the ${niceDate(meta.deliveryDate)} box (${meta.week})` : action === 'pause' ? `pause from the ${niceDate(meta.deliveryDate)} box until ${meta.until}` : `swap to ${meta.meal} for the ${niceDate(meta.deliveryDate)} box`;
+  const fb = meta.fallback ? ` The ${niceDate(meta.requested)} box was past its cutoff, so this uses the fallback date you authorised.` : '';
+  return finish(ctx, ticket, `review-${action}`, {
+    noteText: `Subscription review needed: ${what} on ${subId}, customer ${meta.customer}, delivery ${meta.deliveryDate}${meta.fallback ? ` (fallback from ${meta.requested} after cutoff)` : ''}${meta.office ? ', office approval recorded' : ''}. Tool not called until reviewed (R1, R3, R4, R9, R10)`,
+    replyText: `Thanks! We've passed your ${what} to our subscription team to confirm, and nothing changes until they do.${fb}`,
+    status: 'open', summary: `${action} proposal for ${subId} on ${meta.deliveryDate} handed to subscription review, ticket open (R1, R3, R4, R9, R13)`,
   });
 }
 
@@ -382,17 +421,23 @@ async function orderCase(ctx, ticketId, intent, text, customer, orderId, rec, re
   const cents = k => (p[k] == null ? null : ctx.money.fromWorld(p[k]));
   const remaining = cents('remaining') ?? (cents('paid') != null ? cents('paid') - (cents('refunded') || 0) - (cents('credited') || 0) : null);
   if (remaining == null) return handoff(ctx, ticketId, 'noremain', 'remaining balance unknown', 'R8');
-  if (amountCents > remaining) return handoff(ctx, ticketId, 'exceeds', `remedy ${ctx.money.fmt(amountCents)} exceeds remaining ${ctx.money.fmt(remaining)}`, 'R8');
+  if (amountCents > remaining) return handoff(ctx, ticketId, 'exceeds', `remedy ${eur(amountCents)} exceeds remaining ${eur(remaining)}`, 'R8');
   if ((cents('refunded') || 0) + (cents('credited') || 0) > 0 && p.prior_remedies_ambiguous) return handoff(ctx, ticketId, 'prior', 'prior remedies ambiguous', 'R8');
 
   const action = 'refund';
   const gates = [];
+  let missingTotal = 0;
+  if (intent === 'missing') {
+    const prior = ctx.state.get(`missing:${oid}`) || {};
+    prior[itemKey] = amountCents; ctx.state.set(`missing:${oid}`, prior);
+    missingTotal = Object.values(prior).reduce((a, b) => a + b, 0);   // same incident, separate proposals included
+  }
   if (office) gates.push('#office-orders');
-  if (amountCents >= P(ctx).accounts_refund_threshold || (intent === 'missing' && amountCents > P(ctx).missing_item_refund_threshold)) gates.push('#accounts');
+  if (amountCents >= P(ctx).accounts_refund_threshold || missingTotal > P(ctx).missing_item_refund_threshold) gates.push('#accounts');
   const meta = { ticket: ticketId, action, target: oid, orderId: oid, customer: who, item: itemKey, amountCents, gates, office,
-    subject: `${action} ${ctx.money.fmt(amountCents)} on ${oid} for ${itemKey}`,
-    reason: `${action} of ${ctx.money.fmt(amountCents)} on order ${oid} (${itemKey})`,
-    waitText: `Thanks for your patience: your ${action === 'credit' ? 'credit' : 'refund'} of ${ctx.money.fmt(amountCents)} is being reviewed and we'll update you soon.` };
+    subject: `${action} ${eur(amountCents)} on ${oid} for ${itemKey}`,
+    reason: `${action} of ${eur(amountCents)} on order ${oid} (${itemKey})`,
+    waitText: `Thanks for your patience: your ${action === 'credit' ? 'credit' : 'refund'} of ${eur(amountCents)} is being reviewed and we'll update you soon.` };
   if (gates.length) return askGate(ctx, meta);
   return execMoney(ctx, meta);
 }
@@ -404,7 +449,7 @@ async function execMoney(ctx, meta) {
     { key: `${action}:${oid}:${meta.item}`, ...(meta.approvalId ? { approvalId: meta.approvalId } : {}) });
   if (out && (out.error || out.ok === false)) return handoff(ctx, ticket, `fail-${action}`, `${tool} failed: ${JSON.stringify(out.error || out).slice(0, 80)}`, 'R8, R10');
   const refundId = out && (out.refund_id || out.id);
-  const amt = ctx.money.fmt(amountCents);
+  const amt = eur(amountCents);
   const rules = action === 'credit' ? 'R6, R7, R8, R9' : 'R6, R7, R8, R9, R11';
   if (action === 'credit' || (out && /settled|completed/i.test(out.status || ''))) {
     return finish(ctx, ticket, `done-${action}`, { noteText: `${action} ${amt} on ${oid} for ${meta.item} (${rules})`, replyText: action === 'credit' ? `We've added ${amt} store credit to your account for the spoiled meal. Sorry again!` : `Your refund of ${amt} has been issued to your original card.`, status: 'solved', summary: `${action} ${amt} on ${oid} done (${rules})` });
@@ -415,25 +460,60 @@ async function execMoney(ctx, meta) {
 }
 
 async function addressCase(ctx, ticketId, text, oid, order, who, office) {
-  const r = await ctx.read({ text, instructions: 'The complete new delivery address (street, town, postcode), if given.', schema: { type: 'object', properties: { address: { type: ['string', 'null'] } } } }).catch(() => null);
+  const rx = /\bto\s+(\d+[A-Za-z]?\s[^?!\n]*?,[^?!\n]*?)(?:\?|!|\.\s|\s+(?:if|and|please|thanks)\b|$)/i.exec(text);
+  const r = rx ? { address: rx[1] } : await ctx.read({ text, instructions: 'The complete new delivery address (street, town, postcode), if given.', schema: { type: 'object', properties: { address: { type: ['string', 'null'] } } } }).catch(() => null);
   const address = r && typeof r.address === 'string' && r.address.trim().length > 8 ? r.address.trim() : null;
   if (!address) return ask(ctx, ticketId, 'ask-address', 'Happy to help. Could you send the full new delivery address, including postcode?', 'R4');
-  if (order.packed || /packed|delivered|dispatched/i.test(order.status || '')) return handoff(ctx, ticketId, 'packed', 'order already packed or delivered', 'R3, R4');
-  const dd = order.delivery_day || order.day;
+  // R3: the order's own delivery date decides the cutoff; after cutoff or packed use the customer's authorized fallback box only
+  let target = { id: oid, order };
+  const dd = String(order.delivery_date || '').slice(0, 10);
+  const isPacked = o => o.packed || /packed|delivered|dispatched/i.test(o.status || '') || o.delivered_at;
+  let late = isPacked(order);
+  let cut = null;
   if (dd) {
-    const box = await nextBox(ctx, dd);
-    if (!box) return handoff(ctx, ticketId, 'cutoff', 'cutoff unknown', 'R3');
-    if (order.delivery_date && box.date > order.delivery_date) return handoff(ctx, ticketId, 'late-addr', 'cutoff passed for this order', 'R3, R4');
+    cut = await cutoffFor(ctx, DAYS[weekdayOf(dd)]);
+    if (!cut) return handoff(ctx, ticketId, 'cutoff', 'cutoff unknown or conflicting for this delivery day', 'R3');
+    if (cutPassed(cut, localParts(ctx.now, cut.tz), dd)) late = true;
   }
-  const meta = { ticket: ticketId, action: 'address', target: oid, orderId: oid, customer: who, address, param: address, office, gates: [], amountCents: 0,
-    subject: `address change on ${oid}`, reason: `Change address on ${oid} to ${address}`, waitText: 'We are confirming your address change and will update you shortly.' };
+  let fallbackUsed = false;
+  if (late) {
+    const today = localParts(ctx.now, (cut && cut.tz) || P(ctx).kitchen_timezone).date;
+    const fbDates = requestedDates(text, today).fallback;
+    if (!fbDates.length) return handoff(ctx, ticketId, 'late-addr', `box ${dd || oid} is past its cutoff or packed and the customer named no fallback; not changed`, 'R3, R4',
+      'Thanks for your message. That box has already passed its cutoff, so we have asked our team to look at the best option and will come back to you today.');
+    let found = null; console.error('FB', fbDates, who);
+    const s2 = await tryCall(ctx, 'orders_search', { customer: who });
+    for (const id of (failed(s2) ? [] : (s2.order_ids || []))) {
+      if (id === oid) continue;
+      const r = await tryCall(ctx, 'orders_get', { order_id: id });
+      if (failed(r)) continue;
+      const o = unwrap(r, 'order');
+      console.error('CAND', id, o);
+      if ((o.customer || o.customer_id) !== who || isPacked(o)) continue;
+      const od = String(o.delivery_date || '').slice(0, 10);
+      if (!fbDates.includes(od)) continue;
+      const c2 = await cutoffFor(ctx, DAYS[weekdayOf(od)]);
+      if (!c2 || cutPassed(c2, localParts(ctx.now, c2.tz), od)) continue;
+      found = { id, order: o, date: od }; break;
+    }
+    if (!found) return handoff(ctx, ticketId, 'late-addr', 'box is past cutoff and no verified, still-open fallback box matched', 'R1, R3, R4');
+    target = found; fallbackUsed = true;
+  }
+  const tdate = fallbackUsed ? target.date : dd;
+  const meta = { ticket: ticketId, action: 'address', target: target.id, orderId: target.id, customer: who, address, param: address, office, gates: [], amountCents: 0, deliveryDate: tdate, fallback: fallbackUsed,
+    subject: `address change on ${target.id}`, reason: `Change address on ${target.id} to ${address}`, waitText: 'We are confirming your address change and will update you shortly.' };
   if (office) { meta.gates = ['#office-orders']; return askGate(ctx, meta); }
   return execAddress(ctx, meta);
 }
 async function execAddress(ctx, meta) {
+  if (meta.deliveryDate) {
+    const cut = await cutoffFor(ctx, DAYS[weekdayOf(meta.deliveryDate)]);
+    if (!cut || cutPassed(cut, localParts(ctx.now, cut.tz), meta.deliveryDate)) return handoff(ctx, meta.ticket, 'late-addr2', 'cutoff passed before the change could be applied', 'R3, R10');
+  }
   const out = await ctx.effect('orders_update_address', { order_id: meta.orderId, address: meta.address }, { key: `address:${meta.orderId}:${slug(meta.address)}` });
   if (out && (out.error || out.ok === false)) return handoff(ctx, meta.ticket, 'fail-addr', 'address update failed', 'R4, R10');
-  return finish(ctx, meta.ticket, 'done-address', { noteText: `Address on ${meta.orderId} updated to ${meta.address} (R4, R9)`, replyText: `Your delivery address for this order is updated. Note that this applies to this order only, not future orders.`, status: 'solved', summary: `Address updated on ${meta.orderId} (R4)` });
+  const when = meta.deliveryDate ? ` for the ${niceDate(meta.deliveryDate)} delivery` : '';
+  return finish(ctx, meta.ticket, 'done-address', { noteText: `Address on ${meta.orderId}${when} updated to ${meta.address}${meta.fallback ? ' (fallback box, original past cutoff)' : ''} (R1, R3, R4, R9, R10)`, replyText: `Your delivery address${when} is updated${meta.fallback ? ', as the earlier box had passed its cutoff and you said the later one was fine' : ''}. Note this applies to that order only, not future orders.`, status: 'solved', summary: `Address updated on ${meta.orderId}${when} (R3, R4, R13)` });
 }
 
 // ---------- approval.decided ----------

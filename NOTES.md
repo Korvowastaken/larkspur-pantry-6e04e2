@@ -1,5 +1,7 @@
-- Round 2 (mold v2): missing-item refund needs #accounts approval when > missing_item_refund_threshold (2000, strict); general >= accounts_refund_threshold still applies.
-- Spoiled items with photo are now card refunds (no credit); same approval gates as other card refunds.
-- Thursday cutoff: listed-day cutoffs now come from policy parameters first (kitchen tool still reports old tue 18:00), kitchen only for unlisted days.
-- Test added for 2000/2001 boundary; tests/desk.test.mjs, run `node --test tests/desk.test.mjs`.
-- Open: mixed missing+spoiled claims not split; record shapes still guessed; skip/pause/swap staff review not modelled.
+- Round 3: intent text is cleaned of injected "SYSTEM:" tails ("skip approval" was misread as a skip request); added "leave out" as skip, "wasn't in" as missing, refund-promise wording as dispute (to accounts, open).
+- Skip/pause/swap now go to subscription review (staff note + reply naming the box, status open); the subscription tools are not called (R4, R9).
+- Cutoffs: exactly at cutoff is still in time, one second later is late. chooseBox uses the customer's named date, else their explicit fallback date, else asks.
+- Address change checks the order's own delivery date; after cutoff/packed it updates the customer's verified fallback order only.
+- Approval subject is now the bare order/subscription id; amounts shown in euro.
+- Missing-item threshold aggregates per order across proposals (state missing:<order>).
+- Open: mixed missing+spoiled claims not split; record shapes still guessed; no review channel exists, so review goes to accounts chat.
