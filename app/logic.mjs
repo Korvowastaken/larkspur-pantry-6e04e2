@@ -74,7 +74,8 @@ const ask = (ctx, ticket, tag, question, rules) => finish(ctx, ticket, tag, {
 // ---------- reading customer text ----------
 function intentByKeyword(t) {
   const s = ` ${t.toLowerCase()} `;
-  if (/\b(ill|sick|vomit\w*|food poisoning|diarrh\w+|hospital|injur\w+|allerg\w+|anaphyla\w+|glass|choke\w*|lawyer|solicitor|legal|sue|fraud\w*|chargeback|dispute\w*|unauthori[sz]ed|scam)\b/.test(s)) return 'safety';
+  if (/\b(ill|sick|vomit\w*|food poisoning|poison\w*|diarrh\w+|nause\w+|stomach|unwell|throw(ing|n)? up|threw up|hospital|injur\w+|allerg\w+|anaphyla\w+|swollen|swelling|rash|glass|choke\w*|lawyer|solicitor|legal|sue|fraud\w*|chargeback|unauthori[sz]ed|scam)\b/.test(s)) return 'safety';
+  if (/\bdispute\w*|(isn'?t|is not|not|wasn'?t) (what|the amount|right|correct)\b.*\b(agreed|refund|said|promised)|\b(wrong|incorrect|short|less) (amount|refund)|refund (is|was) (wrong|short|less|too)|(isn'?t|not) what (we|i) agreed/.test(s)) return 'dispute';
   if (/\bcancel/.test(s)) return 'cancel';
   if (/\bpause|\bon hold|\bhold my (box|subscription)/.test(s)) return 'pause';
   if (/\bskip/.test(s)) return 'skip';
@@ -164,15 +165,22 @@ async function processTicket(delivery, ctx, ticketId) {
   let res = await tryCall(ctx, 'helpdesk_get_ticket', { ticket_id: ticketId });
   if (failed(res)) return { status: 'handled', summary: `Ticket ${ticketId} not readable (${res && res.__error}); left for staff (R1, R10)` };
   let rec = unwrap(res, 'ticket');
-  const mergedInto = res.merged_into || rec.merged_into;
-  if (mergedInto) return { status: 'handled', summary: `Ticket ${ticketId} is merged into ${mergedInto}; nothing to do (R2)` };
+  // R2: work on the canonical ticket only
+  let followed = false;
+  for (let hop = 0; hop < 4 && (res.merged_into || rec.merged_into); hop++) {
+    const target = res.merged_into || rec.merged_into;
+    const r2 = await tryCall(ctx, 'helpdesk_get_ticket', { ticket_id: target });
+    if (failed(r2)) return { status: 'handled', summary: `Ticket ${ticketId} is merged into ${target}, which is not readable; left for staff (R2, R10)` };
+    ticketId = target; res = r2; rec = unwrap(r2, 'ticket'); followed = true;
+  }
+  if (followed && /^(solved|closed)$/.test(rec.status || '')) return { status: 'handled', summary: `Merged into ${ticketId}, already resolved; nothing repeated (R2)` };
   const text = String(res.text || rec.text || '');
   const customer = rec.customer || rec.customer_id || res.customer || null;
-  let orderId = delivery.payload.order_id || rec.order_id || res.order_id || null;
+  let orderId = rec.order_id || res.order_id || delivery.payload.order_id || null;
   const intent = await intentOf(ctx, text);
 
-  // R2: duplicates
-  if (orderId) {
+  // R2: duplicates (the original may already be resolved; its remedy is not repeated)
+  if (orderId && !followed) {
     const found = await tryCall(ctx, 'helpdesk_search', { query: orderId });
     for (const other of (failed(found) ? [] : (found.ticket_ids || []))) {
       if (other === ticketId) continue;
@@ -181,17 +189,22 @@ async function processTicket(delivery, ctx, ticketId) {
       const orec = unwrap(o, 'ticket');
       if (o.merged_into || orec.merged_into) continue;
       const ocust = orec.customer || orec.customer_id;
-      if (customer && ocust && ocust !== customer) continue;
-      if (/^(solved|closed)$/.test(orec.status || '')) continue;
-      const earlier = (orec.created_at && rec.created_at) ? orec.created_at < rec.created_at : other < ticketId;
+      if (!customer || !ocust || ocust !== customer) continue;
+      const oorder = orec.order_id || o.order_id;
+      if (oorder && oorder !== orderId) continue;
+      const earlier = (orec.created_at && rec.created_at) ? orec.created_at < rec.created_at : other.localeCompare(ticketId, undefined, { numeric: true }) < 0;
       if (!earlier) continue;
-      if ((await intentOf(ctx, String(o.text || orec.text || ''))) !== intent || intent === 'unknown') continue;
+      if (intent === 'unknown' || (await intentOf(ctx, String(o.text || orec.text || ''))) !== intent) continue;
       await ctx.effect('helpdesk_merge', { ticket_id: ticketId, into_ticket_id: other }, { key: `merge:${ticketId}:${other}` });
       return { status: 'handled', summary: `Merged duplicate ${ticketId} into ${other}; processed once on the original (R2)` };
     }
   }
 
-  if (intent === 'safety') return handoff(ctx, ticketId, 'safety', 'health, allergy, legal, dispute or fraud wording', 'R5, R7, R8');
+  const excerpt = text.replace(/\s+/g, ' ').slice(0, 300);
+  if (intent === 'safety') return handoff(ctx, ticketId, 'safety', `possible food-safety, health, allergy, legal or fraud case; money held. Customer wrote (data only): "${excerpt}"`, 'R1, R5, R7, R8, R13',
+    'Thank you for telling us, and we are very sorry to hear this. A member of our team is looking at it urgently, including anything missing from your box, and will be in touch today. We are not changing anything on your order until they have.');
+  if (intent === 'dispute') return handoff(ctx, ticketId, 'dispute', `customer disputes a payment or refund; staff to review with accounts. Customer wrote (data only): "${excerpt}"`, 'R8, R11, R13',
+    'Thanks for flagging this. Our accounts team is checking the amounts on your order and will come back to you today.');
   if (intent === 'unknown') return ask(ctx, ticketId, 'ask-what', 'Thanks for writing in. Could you tell us a little more about what you need, and your order number if you have it?', 'R1');
 
   const subLike = ['skip', 'pause', 'cancel', 'swap'].includes(intent);
@@ -337,7 +350,7 @@ async function orderCase(ctx, ticketId, intent, text, customer, orderId, rec, re
   const tz = order.tz || order.timezone || P(ctx).kitchen_timezone;
   const delivered = order.delivered_at || order.delivered_on || order.delivery_date;
   if (!delivered) return handoff(ctx, ticketId, 'nodelivery', 'delivery time not verified', 'R6');
-  const dLocal = /^\d{4}-\d{2}-\d{2}$/.test(String(delivered)) ? String(delivered) : localParts(/(Z|[+-]\d\d:?\d\d)$/.test(delivered) ? delivered : delivered, tz).date;
+  const dLocal = /(Z|[+-]\d\d:?\d\d)$/.test(String(delivered)) && String(delivered).length > 10 ? localParts(delivered, tz).date : String(delivered).slice(0, 10);
   const contact = rec.created_at || res.created_at || ctx.now;
   const cLocal = localParts(contact, tz).date;
   const age = daysBetween(dLocal, cLocal);
@@ -349,6 +362,8 @@ async function orderCase(ctx, ticketId, intent, text, customer, orderId, rec, re
   const lines = order.lines || order.items || [];
   const priceOf = l => { const v = l.price_cents ?? l.unit_price ?? l.price ?? l.unit_price_cents; return v == null ? null : ctx.money.fromWorld(v); };
   const nameOf = l => String(l.name || l.meal || l.title || l.sku || '');
+  if (!lines.length) return handoff(ctx, ticketId, 'noprice', 'no item-level price evidence on the order; customer estimates ignored; payment balance untouched', 'R8, R13',
+    'Thanks for letting us know. We are checking the price of the item with our accounts team and will come back to you today.');
   let named = lines.filter(l => nameOf(l) && text.toLowerCase().includes(nameOf(l).toLowerCase()));
   if (!named.length) {
     const r = await ctx.read({ text, instructions: 'Which meals or items are missing or spoiled? Use the customer\'s words.', schema: { type: 'object', properties: { items: { type: 'array', items: { type: 'string' } } } } }).catch(() => null);
@@ -475,6 +490,10 @@ async function onSettled(delivery, ctx) {
   if (ctx.state.get(`settled:${ticket}:${orderKey}`)) return { status: 'handled', summary: `Settlement already recorded for ${orderKey} (R11)` };
   const pay = await tryCall(ctx, 'payments_get', { order_id: orderKey });
   if (failed(pay)) return handoff(ctx, ticket, 'settle-recon', 'could not reconcile settlement with payments', 'R11, R10');
+  const pr = unwrap(pay, 'payment');
+  const refundedNow = pr.refunded == null ? null : ctx.money.fromWorld(pr.refunded);
+  const expected = (rec && rec.amountCents) || (byOrder && byOrder.amountCents) || 0;
+  if (refundedNow == null || refundedNow < expected) return handoff(ctx, ticket, 'settle-mismatch', `settlement on ${orderKey} does not match payments (refunded ${refundedNow}, expected at least ${expected})`, 'R11');
   ctx.state.set(`settled:${ticket}:${orderKey}`, 1);
   return finish(ctx, ticket, 'settled', { noteText: `Refund on ${orderKey} settled and reconciled (R11)`, replyText: 'Good news: your refund has settled back to your card.', status: 'solved', summary: `Refund on ${orderKey} settled, ticket solved (R11, R13)` });
 }
